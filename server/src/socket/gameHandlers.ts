@@ -572,6 +572,46 @@ function startNewMatch(game: ServerGameState) {
   game.ranked = game.players.every(p => !p.isBot)
 }
 
+/** Same seats, scores at zero (host's next_game, or a rematch everyone voted for) */
+function startNextGame(io: Server, rooms: RoomManager, room: Room, game: ServerGameState) {
+  const { hands, boneyard } = dealTiles(shuffleTiles(generateDoubleSixSet()), game.players.length)
+  // Winner of the previous game starts the next game, plays any tile freely
+  const nextStarter = game.gameWinnerIndex
+
+  startNewMatch(game)
+  game.phase = 'playing'
+  game.handNumber = 1
+  game.scores = { team0: 0, team1: 0 }
+  game.board = { tiles: [], leftEnd: null, rightEnd: null }
+  game.consecutivePasses = 0
+  game.handPassCount = 0
+  game.passPointsThisHand = 0
+  game.gamePassCount = 0
+  game.boneyard = boneyard
+  game.firstPlayMade = false
+  game.awaitingBoneyardDraw = false
+  game.awaitingPass = false
+  game.currentPlayerIndex = nextStarter
+  game.handStarterIndex = nextStarter
+  game.forcedFirstTileId = ''  // no forced tile — winner plays freely
+  game.turnDeadline = null
+  game.players.forEach((p, i) => { p.tiles = hands[i] })
+
+  room.rematchVotes = []
+  room.chatHistory = []
+  room.lastActivity = Date.now()
+
+  // Sync socket IDs from room (handles reconnections during game)
+  syncPlayerSocketIds(game, rooms)
+  for (const player of game.players) {
+    if (isBotSocketId(player.socketId)) continue
+    io.to(player.socketId).emit('game:started', { gameState: buildClientGameState(game, player.index) })
+  }
+
+  // First turn: the bot's play, or the Torneo clock
+  scheduleBotTurn(io, game, rooms)
+}
+
 /**
  * A human's seat is now played by a bot: their grace period ran out or they
  * left on purpose. The owner can still reclaim it unless they abandoned it.
@@ -862,51 +902,7 @@ export function registerGameHandlers(socket: Socket, io: Server, rooms: RoomMana
     const game = room.game
     if (game.phase !== 'game_end') return
 
-    // Shuffle and deal fresh tiles
-    const tiles = shuffleTiles(generateDoubleSixSet())
-    const { hands, boneyard } = dealTiles(tiles, game.players.length)
-
-    // Winner of the previous game starts the next game, plays any tile freely
-    const nextStarter = game.gameWinnerIndex
-
-    // Reset full game state (scores, hand number, pass counts)
-    startNewMatch(game)
-    game.phase = 'playing'
-    game.handNumber = 1
-    game.scores = { team0: 0, team1: 0 }
-    game.board = { tiles: [], leftEnd: null, rightEnd: null }
-    game.consecutivePasses = 0
-    game.handPassCount = 0
-    game.passPointsThisHand = 0
-    game.gamePassCount = 0
-    game.boneyard = boneyard
-    game.firstPlayMade = false
-    game.awaitingBoneyardDraw = false
-    game.awaitingPass = false
-    game.currentPlayerIndex = nextStarter
-    game.handStarterIndex = nextStarter
-    game.gameWinnerIndex = nextStarter
-    game.forcedFirstTileId = ''  // no forced tile — winner plays freely
-
-    for (let i = 0; i < game.players.length; i++) {
-      game.players[i].tiles = hands[i]
-    }
-
-    room.rematchVotes = []
-    room.chatHistory = []
-
-    // Sync socket IDs from room (handles reconnections during game)
-    syncPlayerSocketIds(game, rooms)
-
-    // Send personalised game state to each human player
-    for (const player of game.players) {
-      if (isBotSocketId(player.socketId)) continue
-      const clientState = buildClientGameState(game, player.index)
-      io.to(player.socketId).emit('game:started', { gameState: clientState })
-    }
-
-    // If starter is a bot, schedule their turn
-    scheduleBotTurn(io, game, rooms)
+    startNextGame(io, rooms, room, game)
   })
 
   socket.on('game:rematch_vote', ({ roomCode }: { roomCode?: unknown }) => {
@@ -933,43 +929,11 @@ export function registerGameHandlers(socket: Socket, io: Server, rooms: RoomMana
       io.to(roomCode).emit('game:rematch_accepted', {})
 
       setTimeout(() => {
-        // The host took everyone back to the room meanwhile
-        if (room.game !== game) return
-        // Reuse next_game logic: shuffle, deal, reset scores, same seats
-        const tiles = shuffleTiles(generateDoubleSixSet())
-        const { hands, boneyard } = dealTiles(tiles, game.players.length)
-        const nextStarter = game.gameWinnerIndex
-
-        startNewMatch(game)
-        game.phase = 'playing'
-        game.handNumber = 1
-        game.scores = { team0: 0, team1: 0 }
-        game.board = { tiles: [], leftEnd: null, rightEnd: null }
-        game.consecutivePasses = 0
-        game.handPassCount = 0
-    game.passPointsThisHand = 0
-        game.gamePassCount = 0
-        game.boneyard = boneyard
-        game.firstPlayMade = false
-        game.awaitingBoneyardDraw = false
-    game.awaitingPass = false
-        game.currentPlayerIndex = nextStarter
-        game.handStarterIndex = nextStarter
-        game.gameWinnerIndex = nextStarter
-        game.forcedFirstTileId = ''
-
-        for (let i = 0; i < game.players.length; i++) {
-          game.players[i].tiles = hands[i]
-        }
-
-        room.rematchVotes = []
-        room.chatHistory = []
-        syncPlayerSocketIds(game, rooms)
-
-        for (const p of game.players) {
-          const clientState = buildClientGameState(game, p.index)
-          io.to(p.socketId).emit('game:started', { gameState: clientState })
-        }
+        // Meanwhile the host may have started the next game or taken everyone back
+        // to the room, or a player dropped (which cancels the vote)
+        if (room.game !== game || game.phase !== 'game_end') return
+        if (room.rematchVotes.length !== game.players.length) return
+        startNextGame(io, rooms, room, game)
       }, 2000)
     }
   })
