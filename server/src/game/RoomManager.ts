@@ -1,19 +1,27 @@
-import { randomUUID, timingSafeEqual } from 'crypto'
+import { randomInt, randomUUID, timingSafeEqual } from 'crypto'
 import { Room, GameMode, RoomPlayer } from './GameState'
 import { generateBotName, generateBotSocketId } from './BotPlayer'
 import { defaultRules } from './rules'
 
-// Short words so a code stays easy to say and type: COQUI482
+// Short words (5 letters at most) so a code stays easy to say and type: COQUI482.
+// More words make codes harder to guess without making them longer
 const PR_WORDS = [
-  'COQUI', 'PALMA', 'FARO', 'PONCE', 'GALLO', 'CEIBA', 'PLAYA', 'MONTE', 'SALSA', 'BOMBA',
-  'PLENA', 'GUIRO', 'MANGO', 'MAMEY', 'LARES', 'YAUCO', 'CIDRA', 'COAMO', 'LOIZA', 'COCO',
+  'COQUI', 'PALMA', 'FARO', 'PONCE', 'GALLO', 'CEIBA', 'PLAYA', 'MONTE', 'SALSA', 'BOMBA', 'PLENA', 'GUIRO',
+  'MANGO', 'MAMEY', 'LARES', 'YAUCO', 'CIDRA', 'COAMO', 'LOIZA', 'COCO', 'AREPA', 'ARENA', 'BAHIA', 'BARRO',
+  'BOHIO', 'BRISA', 'CACAO', 'CAFE', 'CALLE', 'CAMPO', 'CANOA', 'CANTO', 'CAREY', 'CASA', 'CAYEY', 'CERRO',
+  'CIELO', 'CLAVE', 'CONGA', 'CORAL', 'COSTA', 'DANZA', 'DISCO', 'DULCE', 'FINCA', 'FLOR', 'FUEGO', 'GOFIO',
+  'GUAMA', 'GUAVA', 'HATO', 'ISLA', 'JOBOS', 'LIMON', 'LUNA', 'MAIZ', 'MALTA', 'MANO', 'MANTA', 'MAREA',
+  'MESA', 'MORRO', 'NOCHE', 'OLAS', 'PANA', 'PATIO', 'PERLA', 'PILON', 'PINO', 'PLATA', 'PLAZA', 'QUESO',
+  'RITMO', 'ROBLE', 'RONDA', 'RUMBA', 'SOL', 'SURCO', 'TABLA', 'TAINO', 'TIPLE', 'TOLDO', 'TORO', 'TRIGO',
+  'PESCA', 'YUCA', 'BATEY', 'JUEY', 'PULPO', 'SABOR', 'FERIA', 'CARRO', 'GRANO', 'CUNA', 'RADIO', 'VIGIA',
+  'VELA', 'ROCA', 'SELVA', 'TROVA', 'VERSO', 'VIOLA', 'VALLE',
 ]
 
 function generateRoomCode(existing: Set<string>): string {
   let code: string
   do {
-    const word = PR_WORDS[Math.floor(Math.random() * PR_WORDS.length)]
-    const digits = Math.floor(100 + Math.random() * 900)
+    const word = PR_WORDS[randomInt(PR_WORDS.length)]
+    const digits = randomInt(100, 1000)
     code = `${word}${digits}`
   } while (existing.has(code))
   return code

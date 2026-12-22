@@ -18,6 +18,12 @@ export function hit(key: string, max: number, windowMs: number, now = Date.now()
   return w.count > max ? w.resetAt - now : 0
 }
 
+/** Whether a key is over its limit right now, without counting a hit. */
+export function isLimited(key: string, max: number, now = Date.now()): boolean {
+  const w = windows.get(key)
+  return !!w && w.resetAt > now && w.count >= max
+}
+
 export function resetRateLimits() {
   windows.clear()
 }

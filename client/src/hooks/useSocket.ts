@@ -76,8 +76,13 @@ export function useSocket() {
       // Back in a seat the room still lists in the call, but this page has no
       // camera running (reload, another device): tell the others we're out
       const mySeat = room?.players?.find((p: { index: number }) => p.index === myPlayerIndex)
-      if (mySeat?.call && !useCallStore.getState().localStream) {
+      const { localStream, myAudioEnabled, myVideoEnabled } = useCallStore.getState()
+      if (mySeat?.call && !localStream) {
         socket.emit('webrtc:lobby_opt', { roomCode, audio: false, video: false })
+      } else if (!mySeat?.call && localStream) {
+        // The other way around: a bot held the seat while we were gone, which took
+        // it out of the call, but the camera here never stopped. Join again
+        socket.emit('webrtc:lobby_opt', { roomCode, audio: myAudioEnabled, video: myVideoEnabled })
       }
       const myName = room?.players?.[myPlayerIndex]?.name
       if (myName) setPlayerName(myName)

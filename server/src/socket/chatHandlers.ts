@@ -11,7 +11,8 @@ const rateLimits = new Map<string, number[]>()
 
 export function registerChatHandlers(socket: Socket, io: Server, rooms: RoomManager) {
 
-  socket.on('chat:send', ({ message, type }: { message: string; type: 'text' | 'reaction' }) => {
+  socket.on('chat:send', ({ message, type }: { message?: unknown; type?: unknown }) => {
+    if (typeof message !== 'string' || (type !== 'text' && type !== 'reaction')) return
     const roomCode = rooms.getRoomCodeBySocket(socket.id)
     if (!roomCode) return
     const room = rooms.getRoom(roomCode)
@@ -31,7 +32,7 @@ export function registerChatHandlers(socket: Socket, io: Server, rooms: RoomMana
     rateLimits.set(socket.id, timestamps)
 
     // Sanitize content
-    let content = message.replace(/<[^>]*>/g, '').trim().slice(0, 200)
+    const content = message.replace(/<[^>]*>/g, '').trim().slice(0, 200)
     if (!content) return
 
 

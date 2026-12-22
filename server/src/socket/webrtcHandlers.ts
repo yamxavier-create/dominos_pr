@@ -7,17 +7,19 @@ import { isNonEmptyString } from './payloadGuard'
  * A seat can take part in the call only while a connected human holds it.
  * A seat abandoned or handed to a bot keeps its old socketId in game.players,
  * so matching on socketId alone would let that socket keep signaling.
+ * Being seated is not enough: only seats that joined the call, and so show up
+ * in it, can signal. Otherwise anyone in the room could watch unseen.
  */
 function callSeat(room: Room, player: PlayerState | undefined): PlayerState | undefined {
   if (!player || player.isBot || !player.connected) return undefined
   const rp = room.players.find(p => p.seatIndex === player.index)
-  if (!rp || rp.abandoned || rp.isBot || !rp.connected || rp.socketId !== player.socketId) return undefined
+  if (!rp || rp.abandoned || rp.isBot || !rp.connected || rp.socketId !== player.socketId || !rp.call) return undefined
   return player
 }
 
 /** In the room (no game yet, or back from one) the call runs on the room seats. */
 function lobbySeat(rp: RoomPlayer | undefined): number | undefined {
-  if (!rp || rp.isBot || rp.abandoned || !rp.connected) return undefined
+  if (!rp || rp.isBot || rp.abandoned || !rp.connected || !rp.call) return undefined
   return rp.seatIndex
 }
 

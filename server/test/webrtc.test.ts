@@ -8,7 +8,16 @@ import { setupTestServer, waitFor, waitUntil, collect, sleep, FOUR_PLAYERS as FO
 
 const GRACE = 300
 const h = setupTestServer({ reconnectGraceMs: GRACE })
-const { connect, createLobby, startFourPlayerGame, dropSeat } = h
+const { connect, dropSeat } = h
+
+/** Seats that joined the call: only those can signal. */
+async function inCall<T extends { roomCode: string; seats: { socket: any }[] }>(game: T): Promise<T> {
+  for (const s of game.seats) s.socket.emit('webrtc:lobby_opt', { roomCode: game.roomCode, audio: true, video: true })
+  await sleep(50)
+  return game
+}
+const createLobby = async (...args: Parameters<typeof h.createLobby>) => inCall(await h.createLobby(...args))
+const startFourPlayerGame = async () => inCall(await h.startFourPlayerGame())
 
 afterEach(async () => {
   await sleep(50)
@@ -100,6 +109,32 @@ describe('signaling between seats', () => {
   })
 })
 
+describe('only seats in the call can signal', () => {
+  for (const where of ['lobby', 'game'] as const) {
+    test(`someone seated but not in the call can neither send nor receive (${where})`, async () => {
+      const { roomCode, seats } = where === 'lobby' ? await h.createLobby() : await h.startFourPlayerGame()
+      seats[0].socket.emit('webrtc:lobby_opt', { roomCode, audio: true, video: true })
+      await sleep(50)
+
+      const hostHears = collect(seats[0].socket)
+      const refused = waitFor(seats[1].socket, 'webrtc:error')
+      seats[1].socket.emit('webrtc:signal', { roomCode, to: 0, desc: OFFER })
+      assert.equal((await refused).reason, 'sender_not_in_call')
+      assert.ok(!(await hostHears).includes('webrtc:signal'))
+
+      const lurkerHears = collect(seats[1].socket)
+      seats[0].socket.emit('webrtc:signal', { roomCode, to: 1, desc: OFFER })
+      assert.ok(!(await lurkerHears).includes('webrtc:signal'))
+
+      // Joining, which everyone sees, opens it
+      const got = waitFor(seats[0].socket, 'webrtc:signal')
+      seats[1].socket.emit('webrtc:lobby_opt', { roomCode, audio: true, video: false })
+      seats[1].socket.emit('webrtc:signal', { roomCode, to: 0, desc: OFFER })
+      assert.equal((await got).from, 1)
+    })
+  }
+})
+
 describe('call state broadcasts', () => {
   test('toggle and lobby_opt are only relayed for current members', async () => {
     const { roomCode, seats } = await startFourPlayerGame()
@@ -137,7 +172,7 @@ describe('call in the room before the game', () => {
   })
 
   test('the room remembers who is in the call, so late joiners see it', async () => {
-    const { roomCode, seats } = await createLobby(FOUR.slice(0, 2))
+    const { roomCode, seats } = await h.createLobby(FOUR.slice(0, 2))
     const heard = waitFor(seats[1].socket, 'webrtc:lobby_updated')
     seats[0].socket.emit('webrtc:lobby_opt', { roomCode, audio: true, video: false })
     assert.deepEqual(await heard, { from: 0, audio: true, video: false })

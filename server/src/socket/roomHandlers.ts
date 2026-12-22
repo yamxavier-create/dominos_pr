@@ -6,9 +6,22 @@ import { buildClientGameState } from '../game/GameEngine'
 import { getSocketUser } from './authMiddleware'
 import { isNonEmptyString } from './payloadGuard'
 import { applyRuleChange } from '../game/rules'
+import { clientIp } from './clientIp'
+import { hit, isLimited } from '../auth/rateLimit'
 import { announceLeave, detachReplacedSocket, emitLobbyState, leaveCurrentRoom } from './roomEvents'
 
 const GAME_MODES: readonly GameMode[] = ['modo200', 'modo500', 'torneo']
+
+// Codes are short so people can say them out loud: without a cap on misses a
+// script could walk through all of them and land in a stranger's room
+const MAX_JOIN_MISSES = 10
+const JOIN_MISS_WINDOW_MS = 60_000
+
+const MAX_NAME_LENGTH = 20 // same as an account's display name
+
+function cleanName(value: unknown): string | undefined {
+  return typeof value === 'string' ? value.trim().slice(0, MAX_NAME_LENGTH).trim() : undefined
+}
 
 function optionalString(value: unknown): string | undefined {
   return typeof value === 'string' ? value : undefined
@@ -48,7 +61,7 @@ export function registerRoomHandlers(socket: Socket, io: Server, rooms: RoomMana
 
   socket.on('room:create', ({ playerName, gameMode }: { playerName?: unknown; gameMode?: unknown }) => {
     const socketUser = getSocketUser(socket)
-    const name = optionalString(playerName)?.trim() || socketUser.user?.displayName
+    const name = cleanName(playerName) || socketUser.user?.displayName
     if (!name) {
       return socket.emit('room:error', { code: 'INVALID_NAME', message: 'Nombre inválido' })
     }
@@ -74,21 +87,28 @@ export function registerRoomHandlers(socket: Socket, io: Server, rooms: RoomMana
     reconnectToken?: unknown
   }) => {
     const socketUser = getSocketUser(socket)
-    const name = optionalString(playerName)?.trim() || socketUser.user?.displayName
+    const name = cleanName(playerName) || socketUser.user?.displayName
     if (!name) {
       return socket.emit('room:error', { code: 'INVALID_NAME', message: 'Nombre inválido' })
     }
     if (!isNonEmptyString(roomCode)) {
       return socket.emit('room:error', { code: 'ROOM_NOT_FOUND', message: 'Sala no encontrada o llena' })
     }
+    const missKey = `join-miss:${clientIp(socket)}`
+    if (isLimited(missKey, MAX_JOIN_MISSES)) {
+      return socket.emit('room:error', { code: 'TOO_MANY_ATTEMPTS', message: 'Demasiados intentos. Espera un minuto.' })
+    }
     const code = normalizeRoomCode(roomCode)
     if (!rooms.getRoom(code)) {
+      hit(missKey, MAX_JOIN_MISSES, JOIN_MISS_WINDOW_MS)
       return socket.emit('room:error', { code: 'ROOM_NOT_FOUND', message: 'Sala no encontrada o llena' })
     }
     leaveCurrentRoom(socket, io, rooms, code)
     const userId = socketUser.user?.id
     const result = rooms.joinRoom(socket.id, code, name, userId, optionalString(reconnectToken))
     if (!result) {
+      // Same answer as a wrong code, so it has to count the same
+      hit(missKey, MAX_JOIN_MISSES, JOIN_MISS_WINDOW_MS)
       return socket.emit('room:error', {
         code: 'ROOM_NOT_FOUND',
         message: 'Sala no encontrada o llena',

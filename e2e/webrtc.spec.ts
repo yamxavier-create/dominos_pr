@@ -48,6 +48,12 @@ async function secondPlayer(browser: Browser) {
   return page
 }
 
+/** The host gets the house rules on top of a new room: close them. */
+async function closeRules(page: Page) {
+  await page.getByRole('dialog').getByRole('button', { name: 'LISTO' }).click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+}
+
 /** Host a 4-seat game against 3 bots and land on the game screen. */
 async function startBotGame(page: Page) {
   await page.goto('/')
@@ -105,7 +111,7 @@ test('leaving while the permission prompt is open leaves no capture running', as
   await page.getByRole('button', { name: 'Unirse a la llamada' }).click()
   await expect.poll(() => page.evaluate(() => !!window.__media.release)).toBe(true)
 
-  await page.getByRole('button', { name: 'Salir del juego' }).click()
+  await page.getByRole('button', { name: 'Menú principal' }).click()
   await page.getByRole('button', { name: 'Salir', exact: true }).click()
   await page.waitForURL(url => new URL(url).pathname === '/')
 
@@ -145,6 +151,7 @@ test('the call joined in the room keeps running into the game', async ({ page })
   await page.evaluate(() => window.__domino.socket.emit('room:create', { playerName: 'Tester', gameMode: 'modo200' }))
   await page.waitForURL('**/lobby')
 
+  await closeRules(page)
   await page.getByRole('button', { name: 'Unirse a la llamada' }).click()
   await expect.poll(async () => (await callState(page)).tracks.length).toBe(2)
   await expect(page.locator('video')).toHaveCount(1)
@@ -167,7 +174,7 @@ test('the call joined in the room keeps running into the game', async ({ page })
   await expect(page.getByRole('button', { name: 'Unirse a la llamada' })).toHaveCount(0)
 
   // Leaving the room ends the call
-  await page.getByRole('button', { name: 'Salir del juego' }).click()
+  await page.getByRole('button', { name: 'Menú principal' }).click()
   await page.getByRole('button', { name: 'Salir', exact: true }).click()
   await page.waitForURL(url => new URL(url).pathname === '/')
   const leftover = await page.evaluate(() =>
@@ -180,10 +187,11 @@ test('the menu button in the room leaves it and hangs up the call', async ({ pag
   await page.waitForFunction(() => window.__domino?.socket?.connected)
   await page.evaluate(() => window.__domino.socket.emit('room:create', { playerName: 'Tester', gameMode: 'modo200' }))
   await page.waitForURL('**/lobby')
+  await closeRules(page)
   await page.getByRole('button', { name: 'Unirse a la llamada' }).click()
   await expect.poll(async () => (await callState(page)).inCall).toBe(true)
 
-  await page.getByRole('button', { name: '← Menú' }).click()
+  await page.getByRole('button', { name: 'Menú' }).click()
   await page.waitForURL(url => new URL(url).pathname === '/')
   expect(await page.evaluate(() => window.__domino.roomStore.getState().roomCode)).toBeFalsy()
   const leftover = await page.evaluate(() =>
@@ -217,8 +225,14 @@ test('two players talk in the room, swap seats, and keep talking in the game', a
     const roomCode = await page.evaluate(() => window.__domino.roomStore.getState().roomCode)
     await guest.evaluate(code => window.__domino.socket.emit('room:join', { roomCode: code, playerName: 'Guest' }), roomCode)
     await guest.waitForURL('**/lobby')
+    await closeRules(page)
 
+    // Only one of them is in the call: the other gets nothing from it
     await page.getByRole('button', { name: 'Unirse a la llamada' }).click()
+    await expect.poll(async () => (await callState(page)).inCall).toBe(true)
+    await page.waitForTimeout(1000)
+    expect((await peer(guest, 0)).tracks).toBe(0)
+
     await guest.getByRole('button', { name: 'Unirse a la llamada' }).click()
 
     // Connected in the room, before any game

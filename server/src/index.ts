@@ -37,6 +37,8 @@ const io = new Server(httpServer, {
     : undefined,
   pingTimeout: 60000,
   pingInterval: 25000,
+  // The biggest real message is a call offer (~10 KB); the default allows 1 MB
+  maxHttpBufferSize: 100_000,
 })
 
 // Socket.io auth middleware — identifies user or marks as guest

@@ -58,6 +58,12 @@ function humanPeers(): number[] {
   return players.filter(p => !p.isBot && p.index !== me).map(p => p.index)
 }
 
+/** Peers that joined the call: the server only relays signals between them. */
+function callPeers(): number[] {
+  const { lobbyOpts } = useCallStore.getState()
+  return humanPeers().filter(i => lobbyOpts[i]?.audio || lobbyOpts[i]?.video)
+}
+
 /** "offer", "answer" or "cand relay/udp" — for the ?debug=call log. */
 function describeSignal({ desc, candidate }: { desc?: RTCSessionDescriptionInit | null; candidate?: RTCIceCandidateInit | null }) {
   if (desc) return desc.type
@@ -361,7 +367,7 @@ export function useWebRTC() {
     for (const idx of Object.keys(pcsRef.current)) closePeer(Number(idx))
     getCallStore().clearPeers()
     if (!localStreamRef.current) return
-    for (const i of humanPeers()) createPC(i)
+    for (const i of callPeers()) createPC(i)
     announceMyToggles(roomCode)
   }, [roomCode, closePeer, createPC])
 
@@ -407,12 +413,13 @@ export function useWebRTC() {
     await fetchTurnCredentials()
     if (!sessionRef.current.isCurrent(session)) return
 
-    for (const i of humanPeers()) {
+    // Join first: the server drops signals from anyone who isn't in the call
+    socket.emit('webrtc:lobby_opt', { roomCode, audio: caps.audio, video: caps.video })
+    for (const i of callPeers()) {
       closePeer(i)
       createPC(i)
     }
 
-    socket.emit('webrtc:lobby_opt', { roomCode, audio: caps.audio, video: caps.video })
     announceMyToggles(roomCode)
   }, [roomCode, createPC, closePeer, publishLocalStream])
 
@@ -443,11 +450,8 @@ export function useWebRTC() {
       getCallStore().setMyLobbyOpt(caps.audio, caps.video)
       await publishLocalStream(stream)
 
-      const { lobbyOpts } = getCallStore()
-      for (const i of humanPeers()) {
-        const peerOpt = lobbyOpts[i]
-        if (peerOpt?.audio || peerOpt?.video) createPC(i)
-      }
+      socket.emit('webrtc:lobby_opt', { roomCode, audio: caps.audio, video: caps.video })
+      for (const i of callPeers()) createPC(i)
     }
 
     init()
