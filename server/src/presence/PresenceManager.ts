@@ -88,7 +88,14 @@ export class PresenceManager {
   }
 
   /** Broadcast current status to all online friends via their per-user Socket.IO rooms */
-  private async broadcastStatusToFriends(userId: string): Promise<void> {
+  private broadcastStatusToFriends(userId: string): void {
+    // Nobody awaits this: a rejection here would kill the process and every live game
+    this.sendStatusToFriends(userId).catch(err => {
+      console.error('[Presence] could not notify friends:', err?.message ?? err)
+    })
+  }
+
+  private async sendStatusToFriends(userId: string): Promise<void> {
     const status = this.getStatus(userId)
 
     // Compute joinability -- can friends join this user's room?
