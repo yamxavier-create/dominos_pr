@@ -202,8 +202,10 @@ router.get('/me', async (req: Request, res: Response) => {
     }
 
     res.json({ user: { ...user, pendingEmail: await pendingEmailFor(user.id) } })
-  } catch {
-    res.status(401).json({ error: 'Invalid token' })
+  } catch (err) {
+    // Bad tokens were answered above; this is us (the DB), and the client must keep its session
+    console.error('[Auth] Me error:', err)
+    res.status(500).json({ error: 'Internal server error' })
   }
 })
 

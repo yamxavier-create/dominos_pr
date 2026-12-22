@@ -1,7 +1,8 @@
 import { useEffect } from 'react'
 import { useAuthStore, getStoredToken } from '../store/authStore'
-import { setSocketAuth, socket } from '../socket'
+import { reconnectSocketAs } from '../socket'
 import { API_BASE } from '../apiBase'
+import { ApiError, isSessionOver, retryDelayMs } from './sessionRestore'
 
 async function apiCall(path: string, options: RequestInit = {}) {
   // headers go last: spreading options after them would drop Content-Type whenever
@@ -11,7 +12,7 @@ async function apiCall(path: string, options: RequestInit = {}) {
     headers: { 'Content-Type': 'application/json', ...options.headers },
   })
   const data = await res.json()
-  if (!res.ok) throw new Error(data.error || 'Request failed')
+  if (!res.ok) throw new ApiError(data.error || 'Request failed', res.status)
   return data
 }
 
@@ -20,29 +21,42 @@ export function useAuth() {
 
   // Auto-login from stored token on mount
   useEffect(() => {
-    getStoredToken().then((savedToken) => {
-      if (!savedToken) {
-        setLoading(false)
-        return
-      }
+    let cancelled = false
+    let timer: ReturnType<typeof setTimeout> | undefined
 
-      apiCall('/me', {
-        headers: { Authorization: `Bearer ${savedToken}` },
-      })
-        .then(({ user }) => {
-          setAuth(user, savedToken)
-          setSocketAuth(savedToken)
-          // Reconnect socket with auth if already connected
-          if (socket.connected) {
-            socket.disconnect()
-            socket.connect()
-          }
-        })
-        .catch(() => {
-          // Token invalid — clear it
+    const restore = async (savedToken: string, attempt = 0) => {
+      try {
+        const { user } = await apiCall('/me', { headers: { Authorization: `Bearer ${savedToken}` } })
+        if (cancelled) return
+        // Every screen that uses this hook runs it: only the first one has to log in
+        const current = useAuthStore.getState().token
+        if (current) {
+          if (current === savedToken) useAuthStore.getState().updateUser(user)
+          return
+        }
+        setAuth(user, savedToken)
+        reconnectSocketAs(savedToken)
+      } catch (err) {
+        if (cancelled || useAuthStore.getState().token) return
+        if (isSessionOver(err)) {
           useAuthStore.getState().logout()
-        })
+          return
+        }
+        // No signal, or the server is waking up: the session is still good, try again
+        setLoading(false)
+        timer = setTimeout(() => restore(savedToken, attempt + 1), retryDelayMs(attempt))
+      }
+    }
+
+    getStoredToken().then(savedToken => {
+      if (cancelled) return
+      if (savedToken) restore(savedToken)
+      else setLoading(false)
     })
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
+    }
   }, [])
 
   /** Returns the address the confirmation link went to, if an email was given */
@@ -52,7 +66,7 @@ export function useAuth() {
       body: JSON.stringify({ username, password, displayName, email }),
     })
     setAuth(user, token)
-    setSocketAuth(token)
+    reconnectSocketAs(token)
     return user.pendingEmail ?? null
   }
 
@@ -62,7 +76,7 @@ export function useAuth() {
       body: JSON.stringify({ username, password }),
     })
     setAuth(user, token)
-    setSocketAuth(token)
+    reconnectSocketAs(token)
   }
 
   const loginWithGoogle = async (idToken: string) => {
@@ -71,7 +85,7 @@ export function useAuth() {
       body: JSON.stringify({ idToken }),
     })
     setAuth(user, token)
-    setSocketAuth(token)
+    reconnectSocketAs(token)
   }
 
   const handleLogout = async () => {
@@ -82,12 +96,7 @@ export function useAuth() {
       }).catch(() => {})
     }
     logout()
-    setSocketAuth(null)
-    // Reconnect socket without auth token so server sees guest identity
-    if (socket.connected) {
-      socket.disconnect()
-      socket.connect()
-    }
+    reconnectSocketAs(null)
   }
 
   const updateProfile = async (changes: { displayName?: string; email?: string }): Promise<string | null> => {
